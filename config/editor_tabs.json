@@ -1,0 +1,103 @@
+[
+  {
+    "label": "Материалы",
+    "table": "materials",
+    "pk": "name",
+    "labels": { "name": "Имя", "sigma": "σв, МПа", "m": "m", "i0_deg": "i₀°" }
+  },
+  {
+    "label": "Материалы резцов",
+    "table": "tool_materials",
+    "pk": "name",
+    "labels": { "name": "Марка" }
+  },
+  {
+    "label": "Cp | x | y | n",
+    "table": "material_pairs",
+    "fk_cols": {
+      "tool_material_name": "tool_materials",
+      "workpiece_material_name": "materials"
+    },
+    "labels": {
+      "tool_material_name": "Материал резца",
+      "workpiece_material_name": "Материал заготовки",
+      "Cp_x": "Cp Px",
+      "Cp_y": "Cp Py",
+      "Cp_z": "Cp Pz",
+      "x_x": "x Px",
+      "x_y": "x Py",
+      "x_z": "x Pz",
+      "y_x": "y Px",
+      "y_y": "y Py",
+      "y_z": "y Pz",
+      "n_x": "n Px",
+      "n_y": "n Py",
+      "n_z": "n Pz"
+    }
+  },
+  {
+    "label": "Инструменты",
+    "table": "tools",
+    "pk": "name",
+    "fk_cols": { "tool_material_name": "tool_materials" },
+    "labels": {
+      "name": "Имя",
+      "tool_material_name": "Материал резца",
+      "phi_deg": "φ°",
+      "gamma_deg": "γ°",
+      "lambda_deg": "λ°",
+      "r_mm": "r мм",
+      "h3_mm": "h₃ мм"
+    }
+  },
+  {
+    "label": "Kp_geom",
+    "table": "kp_geom_values",
+    "fk_cols": { "tool_material_name": "tool_materials" },
+    "enum_cols": { "factor_type": ["K_phi", "K_gamma", "K_lambda", "K_r"] },
+    "labels": {
+      "tool_material_name": "Материал резца",
+      "factor_type": "Тип",
+      "key_value": "Ключ"
+    }
+  },
+  {
+    "label": "Режимы",
+    "table": "regimes",
+    "pk": "name",
+    "labels": {
+      "name": "Имя",
+      "T_mm": "T мм",
+      "S_mm": "S мм/об",
+      "V_m_min": "V м/мин"
+    }
+  },
+  {
+    "label": "Комбинации",
+    "table": "combinations",
+    "pk": "name",
+    "fk_cols": {
+      "tool_name": "tools",
+      "material_name": "materials",
+      "regime_name": "regimes"
+    },
+    "labels": {
+      "name": "Имя",
+      "tool_name": "Инструмент",
+      "material_name": "Материал заготовки",
+      "regime_name": "Режим"
+    }
+  },
+  {
+    "label": "Перебор",
+    "table": "sweep_defaults",
+    "fk_cols": { "combination_name": "combinations" },
+    "labels": {
+      "combination_name": "Комбинация",
+      "param": "Параметр",
+      "v_min": "От",
+      "v_max": "До",
+      "step": "Шаг"
+    }
+  }
+]
