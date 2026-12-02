@@ -21,7 +21,7 @@ def _get_material(conn, name: str) -> Material:
         name=row["name"],
         sigma=row["sigma"],
         m=row["m"],
-        i0_deg=row["i0_deg"],
+
         Kmp=(row["Kmp_x"], row["Kmp_y"], row["Kmp_z"]),
     )
 
@@ -107,7 +107,7 @@ def load_mode_builder(conn, combination_key: str) -> Callable[..., MillingMode]:
         return MillingMode(
             phi_deg=point_tool.phi_deg,
             gamma_deg=point_tool.gamma_deg,
-            i0_deg=point_mat.i0_deg,
+
             lambda_deg=point_tool.lambda_deg,
             Cp=(pair["Cp_x"], pair["Cp_y"], pair["Cp_z"]),
             x=(pair["x_x"], pair["x_y"], pair["x_z"]),
@@ -142,7 +142,7 @@ def load_combination_references(conn) -> dict[str, dict]:
     rows = conn.execute(
         """SELECT c.name, c.tool_name, c.material_name, c.regime_name,
                   t.phi_deg, t.gamma_deg, t.lambda_deg, t.r_mm, t.h3_mm,
-                  m.sigma, m.m, m.i0_deg, r.T_mm, r.S_mm, r.V_m_min
+                  m.sigma, m.m, r.T_mm, r.S_mm, r.V_m_min
            FROM combinations AS c
            LEFT JOIN tools AS t ON t.name = c.tool_name
            LEFT JOIN materials AS m ON m.name = c.material_name

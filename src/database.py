@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS materials (
     name      TEXT UNIQUE NOT NULL,
     sigma     REAL NOT NULL,
     m         REAL NOT NULL,
-    i0_deg    REAL NOT NULL,
+
     Kmp_x     REAL NOT NULL,
     Kmp_y     REAL NOT NULL,
     Kmp_z     REAL NOT NULL
@@ -127,6 +127,17 @@ def _migrate_hb_to_sigma(conn) -> bool:
     return True
 
 
+def _migrate_derived_i0(conn) -> None:
+    """Убрать сохранённый i₀ и настройки его перебора: теперь это результат."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info('materials')")}
+    has_sweeps = conn.execute("PRAGMA table_info('sweep_defaults')").fetchone() is not None
+    with conn:
+        if has_sweeps:
+            conn.execute("DELETE FROM sweep_defaults WHERE param = 'i0_deg'")
+        if "i0_deg" in columns:
+            conn.execute("ALTER TABLE materials DROP COLUMN i0_deg")
+
+
 def ensure_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not DB_PATH.exists():
@@ -135,6 +146,7 @@ def ensure_db() -> None:
     conn = _connect()
     try:
         _migrate_hb_to_sigma(conn)
+        _migrate_derived_i0(conn)
         _migrate_to_strict(conn)
     finally:
         conn.close()

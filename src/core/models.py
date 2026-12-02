@@ -13,7 +13,6 @@ class MillingMode:
     # углы
     phi_deg: float
     gamma_deg: float
-    i0_deg: float
     lambda_deg: float
 
     # эмпирические коэффициенты
@@ -41,9 +40,6 @@ class MillingMode:
     def gamma_rad(self) -> float:
         return radians(self.gamma_deg)
 
-    @property
-    def i0_rad(self) -> float:
-        return radians(self.i0_deg)
 
     @property
     def lambda_rad(self) -> float:
@@ -96,7 +92,6 @@ class Material:
     name: str
     sigma: float
     m: float
-    i0_deg: float
     Kmp: Vec3float
 
 

@@ -1,6 +1,7 @@
 """Вкладка графиков: перебор параметра и отрисовка зависимостей."""
 
 import tkinter as tk
+from math import degrees
 from tkinter import font, messagebox, ttk
 
 import matplotlib
@@ -31,7 +32,7 @@ RESULT_FIELDS = {
         "Pz_exp": "Pz эксп, Н",
         "P_exp_len": "|P| эксп, Н",
     },
-    "Углы": {"beta1_deg": "β₁, °"},
+    "Углы": {"beta1_deg": "β₁, °", "i0_deg": "i₀, °"},
     "Геометрия стружки": {"K_l": "K_l", "a_2": "a_2, мм", "l_pk": "l_pk, мм"},
     "Промежуточные": {"p1": "p₁", "p2": "p₂", "Pxy": "Pxy, Н"},
 }
@@ -262,7 +263,8 @@ class GraphTab(ttk.Frame):
             results.append(
                 {
                     param: val,
-                    "beta1_deg": r.beta1_rad * 57.2958,
+                    "beta1_deg": degrees(r.beta1_rad),
+                    "i0_deg": degrees(r.i0_rad),
                     "Px": r.P_theor[0],
                     "Py": r.P_theor[1],
                     "Pz": r.P_theor[2],

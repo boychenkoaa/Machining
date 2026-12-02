@@ -1,7 +1,7 @@
 """Расчётный слой: поиск β₁, силы резания, геометрия стружки."""
 
 from dataclasses import dataclass
-from math import ceil, cos, floor, isclose, pi, sin, tan
+from math import cos, degrees, isclose, pi, sin, tan
 
 from core.base import FN, Segment, Vec3float, Xvalues, roots_fn, vec3len
 from core.models import MillingMode
@@ -29,6 +29,11 @@ class CuttingResult:
     l_pk: float
 
     @property
+    def i0_rad(self) -> float:
+        """Угол силы сжатия, радианы."""
+        return pi / 2 - self.beta1_rad
+
+    @property
     def len_theor(self) -> float:
         return vec3len(self.P_theor)
 
@@ -41,7 +46,8 @@ class CuttingResult:
         return (
             f"CuttingResult(\n"
             f"  mode      = {m}\n"
-            f"  beta1     = {self.beta1_rad:.4f} rad  ({self.beta1_rad * 57.2958:.1f}°)\n"
+            f"  beta1     = {self.beta1_rad:.4f} rad  ({degrees(self.beta1_rad):.1f}°)\n"
+            f"  i0        = {self.i0_rad:.4f} rad  ({degrees(self.i0_rad):.1f}°)\n"
             f"  tau_p     = {m.tau_p:.1f} MPa\n"
             f"  b1 / a1   = {m.b1:.2f} / {m.a1:.3f} mm\n"
             f"  p1        = {self.p1:.4f}\n"
@@ -71,35 +77,30 @@ class Solver:
     # ── внутренние (β₁-зависимые) ──
 
     def _p1(self, beta1: float) -> float:
-        return self._m.a1 / (sin(beta1) * cos(self._m.i0_rad))
+        return self._m.a1 / sin(beta1) ** 2
 
     def _p2(self, beta1: float) -> float:
         if self._m.h3_mm == 0:
             return 0.0
-        return self._m.h3_mm * 0.5 / tan(self._m.gamma_rad + self._m.i0_rad - beta1)
+        return self._m.h3_mm * 0.5 * tan(2 * beta1 - self._m.gamma_rad)
 
     def _Pxy(self, beta1: float) -> float:
         return (
             self._m.tau_p
             * self._m.b1
-            * (self._p1(beta1) * sin(self._m.i0_rad - beta1) + self._p2(beta1))
+            * (self._p1(beta1) * cos(2 * beta1) + self._p2(beta1))
         )
-
-    def _Px(self, beta1: float) -> float:
-        return self._Pxy(beta1) * cos(self._m.eta_rad)
-
-    def _Py(self, beta1: float) -> float:
-        return self._Pxy(beta1) * sin(self._m.eta_rad)
 
     def _Pz(self, beta1: float) -> float:
         return (
             self._m.tau_p
             * self._m.b1
-            * (self._p1(beta1) * cos(self._m.i0_rad - beta1) + 0.5 * self._m.h3_mm)
+            * (2 * self._m.a1 * cos(beta1) / sin(beta1) + 0.5 * self._m.h3_mm)
         )
 
     def P_theor(self, beta1: float) -> Vec3float:
-        return (self._Px(beta1), self._Py(beta1), self._Pz(beta1))
+        pxy = self._Pxy(beta1)
+        return (pxy * cos(self._m.eta_rad), pxy * sin(self._m.eta_rad), self._Pz(beta1))
 
     def P_exp(self) -> Vec3float:
         m = self._m
@@ -113,17 +114,13 @@ class Solver:
             for i in range(3)
         )
 
-    def _beta1_poles(self, segment: Segment) -> Xvalues:
-        left, right = segment
-        # sin(β₁) = 0 в p1; tan(γ + i₀ − β₁) = 0 в p2 при ненулевом износе.
-        offsets = (0.0,)
-        if self._m.h3_mm != 0:
-            offsets += (self._m.gamma_rad + self._m.i0_rad,)
-        return tuple(
-            offset + k * pi
-            for offset in offsets
-            for k in range(ceil((left - offset) / pi), floor((right - offset) / pi) + 1)
-        )
+    def _beta1_poles(self) -> Xvalues:
+        if self._m.h3_mm == 0:
+            return (0.0,)
+        # Полюсы tan(2β₁ − γ) повторяются через π/2 по β₁.
+        # Учитываем в том числе случай, когда полюсы совпадают с обеими границами.
+        wear_pole = (pi / 4 + self._m.gamma_rad / 2) % (pi / 2)
+        return (0.0, wear_pole, wear_pole + pi / 2)
 
     def _beta1_fn(self, pexp_len: float) -> FN:
         def f(beta1: float) -> float:
@@ -148,12 +145,17 @@ class Solver:
 
     # ── публичный API ──
 
-    def solve(self, segment: Segment = (0.1, 3), dx: float = 0.05) -> CuttingResult:
+    def solve(self, segment: Segment = (0.0, pi / 2), dx: float = 0.05) -> CuttingResult:
+        if not 0 <= segment[0] <= segment[1] <= pi / 2:
+            raise ValueError("Диапазон поиска β₁ должен лежать между 0 и 90°")
         p_exp = self.P_exp()
         pexp_len = vec3len(p_exp)
-        roots = roots_fn(
-            self._beta1_fn(pexp_len), segment, dx, poles=self._beta1_poles(segment)
-        )
+        poles = self._beta1_poles()
+        roots = roots_fn(self._beta1_fn(pexp_len), segment, dx, poles=poles)
+        # Корень на правой границе может не дать смены знака из-за округления.
+        right = segment[1]
+        if right not in poles and right not in roots:
+            roots += (right,)
         for beta1 in roots:
             p_theor = self.P_theor(beta1)
             if isclose(vec3len(p_theor), pexp_len, rel_tol=1e-8, abs_tol=1e-6):

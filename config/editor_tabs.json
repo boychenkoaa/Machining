@@ -3,7 +3,7 @@
     "label": "Материалы",
     "table": "materials",
     "pk": "name",
-    "labels": { "name": "Имя", "sigma": "σв, МПа", "m": "m", "i0_deg": "i₀°" }
+    "labels": { "name": "Имя", "sigma": "σв, МПа", "m": "m" }
   },
   {
     "label": "Материалы резцов",
