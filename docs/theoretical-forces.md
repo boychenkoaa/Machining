@@ -12,10 +12,12 @@
 Толщина и ширина срезаемого слоя, дополнительный угол в плане и принятое здесь выражение для сопротивления сдвигу. Тригонометрические преобразования ниже не зависят от того, как задано положительное $\tau_p$:
 
 $$
-a_1 = S\sin\varphi,\qquad
-b_1 = \frac{T}{\sin\varphi},\qquad
-\eta = 90^\circ-\varphi,\qquad
-\tau_p = \frac{\sigma_{\text{в}}}{\sqrt{3}}.
+\begin{aligned}
+a_1 &= S\sin\varphi,\\
+b_1 &= \frac{T}{\sin\varphi},\\
+\eta &= 90^\circ-\varphi,\\
+\tau_p &= \frac{\sigma_{\text{в}}}{\sqrt{3}}.
+\end{aligned}
 $$
 
 ## Исходные формулы с независимым $i_0$
@@ -23,8 +25,10 @@ $$
 В модели $p_1$ — расчётная длина участка сдвига, а $p_2$ — слагаемое, связанное с износом. Обе величины выражаются в миллиметрах:
 
 $$
-p_1 = \frac{a_1}{\sin\beta_1\cos i_0},\qquad
-p_2 = \frac{h_3/2}{\tan(\gamma+i_0-\beta_1)}.
+\begin{aligned}
+p_1 &= \frac{a_1}{\sin\beta_1\cos i_0},\\
+p_2 &= \frac{h_3/2}{\tan(\gamma+i_0-\beta_1)}.
+\end{aligned}
 $$
 
 Теоретические составляющие силы:
@@ -45,8 +49,10 @@ $$
 Так как $\cos i_0 = \sin\beta_1$ и $\gamma+i_0-\beta_1 = 90^\circ-(2\beta_1-\gamma)$, получаем:
 
 $$
-p_1 = \frac{a_1}{\sin^2\beta_1},\qquad
-p_2 = \frac{h_3}{2}\tan(2\beta_1-\gamma).
+\begin{aligned}
+p_1 &= \frac{a_1}{\sin^2\beta_1},\\
+p_2 &= \frac{h_3}{2}\tan(2\beta_1-\gamma).
+\end{aligned}
 $$
 
 Разность $i_0-\beta_1$ превращается в $90^\circ-2\beta_1$. Поэтому вклад сдвига в $P_{xy}$ и $P_z$ упрощается:
@@ -56,7 +62,7 @@ $$
 p_1\sin(i_0-\beta_1)
 &= \frac{a_1\cos(2\beta_1)}{\sin^2\beta_1}
 = a_1(\cot^2\beta_1-1)\\
-&= 2a_1\cot\beta_1\,\cot(2\beta_1),\\[4pt]
+&= 2a_1\cot\beta_1\cot(2\beta_1),\\
 p_1\cos(i_0-\beta_1)
 &= \frac{a_1\sin(2\beta_1)}{\sin^2\beta_1}
 = 2a_1\cot\beta_1.
@@ -70,10 +76,10 @@ $$
 $$
 \begin{aligned}
 P_x &= \tau_p T\left[
-2S\cot\beta_1\,\sin\varphi\,\cot(2\beta_1)
+2S\cot\beta_1\sin\varphi\cot(2\beta_1)
 +\frac{h_3}{2}\tan(2\beta_1-\gamma)
-\right],\\[6pt]
-P_y &= P_x\cot\varphi,\\[6pt]
+\right],\\
+P_y &= P_x\cot\varphi,\\
 P_z &= \tau_p T\left[
 2S\cot\beta_1+\frac{h_3}{2\sin\varphi}
 \right].
@@ -83,9 +89,10 @@ $$
 Если отделить вклад сдвига от вклада износа, связь между $P_x$ и $P_z$ видна напрямую:
 
 $$
-P_x^{\text{сдвиг}} = P_z^{\text{сдвиг}}\,\sin\varphi\,\cot(2\beta_1),
-\qquad
-P_z^{\text{сдвиг}} = 2\tau_p TS\cot\beta_1.
+\begin{aligned}
+P_x^{\text{сдвиг}} &= P_z^{\text{сдвиг}}\sin\varphi\cot(2\beta_1),\\
+P_z^{\text{сдвиг}} &= 2\tau_p TS\cot\beta_1.
+\end{aligned}
 $$
 
 - При **$\varphi = 45^\circ$** теоретические силы $P_x$ и $P_y$ равны, поскольку $\cot\varphi=1$. Это не условие равенства эмпирических сил.
@@ -145,8 +152,10 @@ $$
 **Без износа.** Пусть $C=\tau_p TS$. Из аналитического решения получаются независимые эталонные значения для сил:
 
 $$
-P_{xy}=P_{\text{э}}-2C,\qquad
-P_z=2\sqrt{C(P_{\text{э}}-C)}.
+\begin{aligned}
+P_{xy} &= P_{\text{э}}-2C,\\
+P_z &= 2\sqrt{C(P_{\text{э}}-C)}.
+\end{aligned}
 $$
 
 - При $P_{\text{э}}<C$ решения нет.
@@ -156,7 +165,7 @@ $$
 **Изменение износа при фиксированном $\beta_1$.** При изменении только $h_3$ должно выполняться:
 
 $$
-\Delta P_z = \frac{\tau_p b_1}{2}\,\Delta h_3.
+\Delta P_z = \frac{\tau_p b_1}{2}\Delta h_3.
 $$
 
 Если после изменения износа заново подбирается $\beta_1$, такой линейности для результата в целом уже не требуется.

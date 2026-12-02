@@ -1,7 +1,9 @@
 """Десктоп-редактор БД (Tkinter + TkSheet)."""
 
 import json
+import os
 import re
+import subprocess
 import tkinter as tk
 import traceback
 import webbrowser
@@ -568,14 +570,23 @@ class DBEditor:
             self._refresh_tab_indicator(self._notebook.index(self._notebook.select()))
 
     def _open_guide(self):
-        path = _base_dir() / "docs" / "guide.html"
-        if path.exists():
-            webbrowser.open(path.as_uri())
-        else:
-            messagebox.showwarning(
-                "Руководство",
-                f"Файл руководства не найден:\n{path}",
-            )
+        path = _base_dir() / "docs" / "guide.md"
+        if not path.is_file():
+            messagebox.showwarning("Руководство", f"Файл руководства не найден:\n{path}")
+            return
+
+        try:
+            if os.name == "nt":
+                try:
+                    os.startfile(path)
+                except OSError as exc:
+                    if exc.winerror != 1155:  # Нет приложения, связанного с .md.
+                        raise
+                    subprocess.Popen(["notepad.exe", str(path)])
+            elif not webbrowser.open(path.as_uri()):
+                raise OSError("Не удалось запустить браузер")
+        except OSError as exc:
+            messagebox.showwarning("Руководство", f"Не удалось открыть {path}:\n{exc}")
 
     def _refresh_tab_indicator(self, idx):
         if idx < len(_TABS):
