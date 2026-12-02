@@ -1,7 +1,7 @@
 """Доменные модели."""
 
 from dataclasses import dataclass
-from math import pi, radians, sin
+from math import pi, radians, sin, sqrt
 
 from core.base import Vec3float
 
@@ -67,7 +67,7 @@ class MillingMode:
     @property
     def tau_p(self) -> float:
         """Сопротивление пластическому сдвигу, МПа."""
-        return self.m * self.sigma
+        return self.sigma / sqrt(3)
 
 
 # ── конфигурационные модели ──
