@@ -1,9 +1,9 @@
 """Расчётный слой: поиск β₁, силы резания, геометрия стружки."""
 
 from dataclasses import dataclass
-from math import cos, sin, tan
+from math import ceil, cos, floor, isclose, pi, sin, tan
 
-from core.base import FN, Vec3float, roots_fn, vec3len
+from core.base import FN, Segment, Vec3float, Xvalues, roots_fn, vec3len
 from core.models import MillingMode
 
 
@@ -58,6 +58,10 @@ class CuttingResult:
         )
 
 
+class NoCuttingRootError(ValueError):
+    """На непрерывных участках диапазона не найден корень уравнения сил."""
+
+
 class Solver:
     """Решает уравнение ‖P_теор(β₁)‖ = ‖P_эксп‖ и вычисляет все производные."""
 
@@ -70,6 +74,8 @@ class Solver:
         return self._m.a1 / (sin(beta1) * cos(self._m.i0_rad))
 
     def _p2(self, beta1: float) -> float:
+        if self._m.h3_mm == 0:
+            return 0.0
         return self._m.h3_mm * 0.5 / tan(self._m.gamma_rad + self._m.i0_rad - beta1)
 
     def _Pxy(self, beta1: float) -> float:
@@ -107,9 +113,19 @@ class Solver:
             for i in range(3)
         )
 
-    def _beta1_fn(self) -> FN:
-        pexp_len = vec3len(self.P_exp())
+    def _beta1_poles(self, segment: Segment) -> Xvalues:
+        left, right = segment
+        # sin(β₁) = 0 в p1; tan(γ + i₀ − β₁) = 0 в p2 при ненулевом износе.
+        offsets = (0.0,)
+        if self._m.h3_mm != 0:
+            offsets += (self._m.gamma_rad + self._m.i0_rad,)
+        return tuple(
+            offset + k * pi
+            for offset in offsets
+            for k in range(ceil((left - offset) / pi), floor((right - offset) / pi) + 1)
+        )
 
+    def _beta1_fn(self, pexp_len: float) -> FN:
         def f(beta1: float) -> float:
             return vec3len(self.P_theor(beta1)) - pexp_len
 
@@ -132,9 +148,18 @@ class Solver:
 
     # ── публичный API ──
 
-    def solve(self, segment: tuple = (0.1, 3), dx: float = 0.05) -> CuttingResult:
-        roots = roots_fn(self._beta1_fn(), segment, dx)
-        beta1 = roots[0]
+    def solve(self, segment: Segment = (0.1, 3), dx: float = 0.05) -> CuttingResult:
+        p_exp = self.P_exp()
+        pexp_len = vec3len(p_exp)
+        roots = roots_fn(
+            self._beta1_fn(pexp_len), segment, dx, poles=self._beta1_poles(segment)
+        )
+        for beta1 in roots:
+            p_theor = self.P_theor(beta1)
+            if isclose(vec3len(p_theor), pexp_len, rel_tol=1e-8, abs_tol=1e-6):
+                break
+        else:
+            raise NoCuttingRootError("Не найден угол сдвига β₁, удовлетворяющий уравнению сил")
 
         return CuttingResult(
             mode=self._m,
@@ -142,8 +167,8 @@ class Solver:
             p1=self._p1(beta1),
             p2=self._p2(beta1),
             Pxy=self._Pxy(beta1),
-            P_theor=self.P_theor(beta1),
-            P_exp=self.P_exp(),
+            P_theor=p_theor,
+            P_exp=p_exp,
             K_l=self.K_l(beta1),
             a_2=self.a_2(beta1),
             l_pk=self.l_pk(beta1),

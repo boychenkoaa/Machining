@@ -1,6 +1,7 @@
 """Общие типы, утилиты и поиск корней."""
 
-from typing import Callable, Tuple
+from math import isfinite, ulp
+from typing import Callable, Iterator, Tuple
 
 FN = Callable[[float], float]
 Vec3float = Tuple[float, float, float]
@@ -14,46 +15,55 @@ def vec3len(vec3: Vec3float) -> float:
     return (vec3[0] ** 2 + vec3[1] ** 2 + vec3[2] ** 2) ** 0.5
 
 
-def _bisect(f: FN, a: float, b: float, tol: float = 1e-6, max_iter: int = 20) -> float:
-    """Уточнение корня методом бисекции на интервале [a, b] при f(a)*f(b) < 0."""
+def _bisect(f: FN, a: float, b: float, tol: float = 1e-12, max_iter: int = 60) -> float:
+    """Уточнить корень непрерывной функции на отрезке со сменой знака."""
     fa = f(a)
-    fb = f(b)
     for _ in range(max_iter):
-        mid = (a + b) * 0.5
-        if b - a < tol:
+        mid = a + (b - a) * 0.5
+        if b - a <= tol or mid in (a, b):
             return mid
         fm = f(mid)
         if fm == 0.0:
             return mid
-        if fa * fm < 0:
-            b, fb = mid, fm
+        if (fa < 0) != (fm < 0):
+            b = mid
         else:
             a, fa = mid, fm
-    return (a + b) * 0.5
+    return a + (b - a) * 0.5
 
 
-def roots_fn(f: FN, segment: Segment, dx: float) -> Xvalues:
-    left, right = segment[0], segment[1]
-    N = int((right - left) / dx) + 1
+def _scan_roots(f: FN, left: float, right: float, dx: float) -> Iterator[float]:
+    if left > right:
+        return
+    x1, y1 = left, f(left)
+    if y1 == 0:
+        yield x1
+    while x1 < right:
+        x2 = min(x1 + dx, right)
+        if x1 == x2:
+            raise ValueError("Шаг поиска корней слишком мал для заданного диапазона")
+        y2 = f(x2)
+        if y2 == 0:
+            yield x2
+        elif y1 != 0 and isfinite(y1) and isfinite(y2) and (y1 < 0) != (y2 < 0):
+            yield _bisect(f, x1, x2)
+        x1, y1 = x2, y2
+
+
+def roots_fn(f: FN, segment: Segment, dx: float, *, poles: Xvalues = ()) -> Xvalues:
+    """Найти корни, не выходя из диапазона и не пересекая заданные полюсы."""
+    left, right = segment
+    if not all(map(isfinite, (left, right, dx))) or left > right or dx <= 0:
+        raise ValueError("Нужен конечный диапазон поиска с положительным шагом")
+
     roots = []
-    x1 = left
-    for i in range(N):
-        x2 = x1 + dx
-        try:
-            y1 = f(x1)
-            y2 = f(x2)
-
-            if y1 == 0:
-                roots.append(x1)
-                continue
-
-            if y2 == 0:
-                continue
-            if y1 * y2 < 0:
-                root = _bisect(f, x1, x2)
-                roots.append(root)
-        finally:
-            x1 = x2
+    start = left
+    for pole in sorted({p for p in poles if left <= p <= right}):
+        # Отступ в несколько машинных шагов защищает от округления угла к полюсу.
+        gap = 8 * ulp(max(1.0, abs(pole)))
+        roots.extend(_scan_roots(f, start, pole - gap, dx))
+        start = max(start, pole + gap)
+    roots.extend(_scan_roots(f, start, right, dx))
     return tuple(roots)
 
 

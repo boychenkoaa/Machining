@@ -9,7 +9,7 @@ matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from core.solver import Solver
+from core.solver import NoCuttingRootError, Solver
 from repository import (
     MODE_INPUTS,
     load_combination_references,
@@ -244,7 +244,7 @@ class GraphTab(ttk.Frame):
 
         try:
             results = self._sweep(build_mode, param, values)
-        except IndexError:
+        except NoCuttingRootError:
             messagebox.showwarning(
                 "Ошибка",
                 "Не удалось подобрать угол сдвига β₁ — при таких данных расчёт "
