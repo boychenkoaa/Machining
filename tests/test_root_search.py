@@ -1,5 +1,5 @@
 from dataclasses import replace
-from math import cos, pi, sin, tan
+from math import cos, degrees, pi, sin, tan
 from unittest import TestCase
 
 from core.base import roots_fn, vec3len
@@ -100,3 +100,61 @@ class CuttingRootTests(TestCase):
     def test_raises_when_no_root_matches_force(self):
         with self.assertRaises(NoCuttingRootError):
             Solver(self.mode).solve((0.6, 1))
+
+    def test_phi_sweep_keeps_separate_branches(self):
+        mode = replace(self.mode, gamma_deg=10, sigma=750.05, S_mm=0.3,
+                       h3_mm=0.2, Cp=(0, 0, 90.02947865507))
+        lower, rising, upper = (0, False, 1), (0, True, 1), (1, False, 1)
+
+        solver = Solver(replace(mode, phi_deg=5))
+        results = solver.solve_branches()
+        self.assertEqual(set(results), {upper})
+        self.assertAlmostEqual(degrees(results[upper].beta1_rad), 70.598, places=3)
+        self.assertIsNone(solver.solve_from_zero_wear())
+
+        solver = Solver(replace(mode, phi_deg=10))
+        results = solver.solve_branches()
+        self.assertEqual(set(results), {lower, rising, upper})
+        for branch, angle in ((lower, 29.709), (rising, 39.279), (upper, 59.546)):
+            self.assertAlmostEqual(degrees(results[branch].beta1_rad), angle, places=3)
+            self.assertAlmostEqual(results[branch].len_theor, results[branch].len_exp)
+        main = solver.solve_from_zero_wear()
+        self.assertIsNotNone(main)
+        self.assertAlmostEqual(main.beta1_rad, results[lower].beta1_rad)
+
+    def test_continuation_can_start_above_the_pole(self):
+        mode = replace(self.mode, gamma_deg=10, h3_mm=0.001)
+        c = mode.tau_p * mode.T_mm * mode.S_mm
+        solver = Solver(replace(mode, Cp=(0, 0, 1.2 * c / 10)))
+        main = solver.solve_from_zero_wear()
+        self.assertIsNotNone(main)
+        self.assertGreater(degrees(main.beta1_rad), 50)
+        self.assertAlmostEqual(main.len_theor, main.len_exp)
+
+    def test_wear_sweep_connects_the_regular_zero_wear_limit(self):
+        mode = replace(self.mode, gamma_deg=10, h3_mm=0)
+        c = mode.tau_p * mode.T_mm * mode.S_mm
+        for beta1, side in ((pi / 6, 0), (pi / 3, 1)):
+            with self.subTest(side=side):
+                point = replace(mode, Cp=(0, 0, c / (10 * sin(beta1) ** 2)))
+                exact = Solver(point)
+                branch = (side, False, 1)
+                self.assertEqual(set(exact.solve_branches()), {(-1, False, 1)})
+                self.assertEqual(set(exact.solve_branches(join_wear_limit=True)), {branch})
+                self.assertIn(branch, Solver(replace(point, h3_mm=0.001)).solve_branches())
+
+    def test_zero_wear_at_future_pole_stays_on_separate_point(self):
+        mode = replace(self.mode, gamma_deg=0, h3_mm=0)
+        c = mode.tau_p * mode.T_mm * mode.S_mm
+        solver = Solver(replace(mode, Cp=(0, 0, c / 5)))
+        self.assertEqual(set(solver.solve_branches(join_wear_limit=True)), {(-1, False, 1)})
+
+    def test_moving_pole_separates_main_branch_segments(self):
+        mode = replace(self.mode, h3_mm=0.001)
+        c = mode.tau_p * mode.T_mm * mode.S_mm
+        for gamma, side in ((-30, 1), (30, 0)):
+            with self.subTest(gamma=gamma):
+                solver = Solver(replace(mode, gamma_deg=gamma, Cp=(0, 0, c / 5)))
+                root = solver.solve_from_zero_wear()
+                self.assertIsNotNone(root)
+                self.assertEqual(solver.branch_side(root.beta1_rad), side)

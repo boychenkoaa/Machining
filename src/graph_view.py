@@ -1,7 +1,9 @@
 """Вкладка графиков: перебор параметра и отрисовка зависимостей."""
 
 import tkinter as tk
-from math import degrees
+from collections.abc import Sequence
+from itertools import cycle
+from math import degrees, isfinite, nan
 from tkinter import font, messagebox, ttk
 
 import matplotlib
@@ -9,8 +11,10 @@ import matplotlib
 matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 
-from core.solver import NoCuttingRootError, Solver
+from core.base import Vec3float, vec3len
+from core.solver import CuttingResult, Solver
 from repository import (
     MODE_INPUTS,
     load_combination_references,
@@ -38,6 +42,31 @@ RESULT_FIELDS = {
 }
 
 _FIELD_LABELS = {k: lab for group in RESULT_FIELDS.values() for k, lab in group.items()}
+_BRANCH_MODES = ("Ветвь от нулевого износа", "Все ветви")
+
+
+def _experimental_values(force: Vec3float) -> dict[str, float]:
+    return {
+        "Px_exp": force[0], "Py_exp": force[1], "Pz_exp": force[2],
+        "P_exp_len": vec3len(force),
+    }
+
+
+def _theoretical_values(r: CuttingResult) -> dict[str, float]:
+    return {
+        "beta1_deg": degrees(r.beta1_rad),
+        "i0_deg": degrees(r.i0_rad),
+        "Px": r.P_theor[0],
+        "Py": r.P_theor[1],
+        "Pz": r.P_theor[2],
+        "P_len": r.len_theor,
+        "K_l": r.K_l,
+        "a_2": r.a_2,
+        "l_pk": r.l_pk,
+        "p1": r.p1,
+        "p2": r.p2,
+        "Pxy": r.Pxy,
+    }
 
 
 class GraphTab(ttk.Frame):
@@ -84,8 +113,13 @@ class GraphTab(ttk.Frame):
             row=3, column=1, sticky="w", padx=(4, 0), pady=2
         )
 
+        ttk.Label(ctrl, text="Ветви β₁").grid(row=4, column=0, sticky="w", pady=2)
+        self._branch_mode = ttk.Combobox(ctrl, state="readonly", values=_BRANCH_MODES)
+        self._branch_mode.current(0)
+        self._branch_mode.grid(row=4, column=1, columnspan=3, sticky="we", padx=(4, 0))
+
         reference = ttk.LabelFrame(ctrl, text="Справочно по комбинации")
-        reference.grid(row=4, column=0, columnspan=4, sticky="we", pady=(6, 0))
+        reference.grid(row=5, column=0, columnspan=4, sticky="we", pady=(6, 0))
         self._reference_text = tk.StringVar()
         self._reference_font = font.nametofont("TkDefaultFont", root=self).copy()
         size = self._reference_font.cget("size")
@@ -99,7 +133,7 @@ class GraphTab(ttk.Frame):
         ).pack(anchor="w", padx=6, pady=4)
 
         box = ttk.LabelFrame(ctrl, text="Величины на графике")
-        box.grid(row=0, column=4, rowspan=5, sticky="ns", padx=(16, 0))
+        box.grid(row=0, column=4, rowspan=6, sticky="ns", padx=(16, 0))
         self._field_vars = {}
         for r, (key, label) in enumerate(_FIELD_LABELS.items()):
             var = tk.BooleanVar(value=True)
@@ -110,10 +144,10 @@ class GraphTab(ttk.Frame):
         )
 
         ttk.Button(ctrl, text="Рассчитать", command=self._calculate).grid(
-            row=5, column=0, columnspan=5, sticky="we", pady=(8, 0)
+            row=6, column=0, columnspan=5, sticky="we", pady=(8, 0)
         )
         ttk.Button(ctrl, text="Обновить из БД", command=self.refresh).grid(
-            row=6, column=0, columnspan=5, sticky="we", pady=(2, 0)
+            row=7, column=0, columnspan=5, sticky="we", pady=(2, 0)
         )
 
         ctrl.columnconfigure(1, weight=1)
@@ -186,6 +220,7 @@ class GraphTab(ttk.Frame):
     def _on_param(self):
         name = self._combo.get()
         param = self._param.get()
+
         self._update_reference(name, param)
         build_mode = self._mode_builder() if name and param else None
         if build_mode is None:
@@ -217,8 +252,8 @@ class GraphTab(ttk.Frame):
         except ValueError:
             messagebox.showwarning("Ошибка", "От/До/Шаг должны быть числами")
             return
-        if step <= 0 or v_max < v_min:
-            messagebox.showwarning("Ошибка", "Шаг должен быть > 0, а До ≥ От")
+        if not all(map(isfinite, (v_min, v_max, step))) or step <= 0 or v_max < v_min:
+            messagebox.showwarning("Ошибка", "Нужны конечные числа, шаг > 0 и До ≥ От")
             return
 
         build_mode = self._mode_builder()
@@ -243,56 +278,95 @@ class GraphTab(ttk.Frame):
             messagebox.showwarning("Ошибка", "Выберите хотя бы одну величину")
             return
 
-        try:
-            results = self._sweep(build_mode, param, values)
-        except NoCuttingRootError:
-            messagebox.showwarning(
-                "Ошибка",
-                "Не удалось подобрать угол сдвига β₁ — при таких данных расчёт "
-                "не сходится.\n\nПроверьте данные комбинации: коэффициенты Cp|x|y|n, "
-                "углы, предел прочности σв и связи между таблицами.",
-            )
-            return
+        show_all = self._branch_mode.current() == 1
+        points = self._sweep(build_mode, param, values, show_all)
+        self._plot(param, values, points, selected, show_all)
 
-        self._plot(results, param, selected)
-
-    def _sweep(self, build_mode, param, values):
-        results = []
+    def _sweep(self, build_mode, param, values, show_all):
+        points = []
+        join_wear_limit = param == "h3_mm" and any(val > 0 for val in values)
         for val in values:
-            r = Solver(build_mode(**{param: val})).solve()
-            results.append(
-                {
-                    param: val,
-                    "beta1_deg": degrees(r.beta1_rad),
-                    "i0_deg": degrees(r.i0_rad),
-                    "Px": r.P_theor[0],
-                    "Py": r.P_theor[1],
-                    "Pz": r.P_theor[2],
-                    "P_len": r.len_theor,
-                    "Px_exp": r.P_exp[0],
-                    "Py_exp": r.P_exp[1],
-                    "Pz_exp": r.P_exp[2],
-                    "P_exp_len": r.len_exp,
-                    "K_l": r.K_l,
-                    "a_2": r.a_2,
-                    "l_pk": r.l_pk,
-                    "p1": r.p1,
-                    "p2": r.p2,
-                    "Pxy": r.Pxy,
-                }
-            )
-        return results
+            mode = build_mode(**{param: val})
+            experimental, branches = {}, {}
+            if all(isfinite(x) and x > 0 for x in (mode.T_mm, mode.S_mm, mode.V_m_min)):
+                solver = Solver(mode)
+                try:
+                    candidate = _experimental_values(solver.P_exp())
+                    if all(map(isfinite, candidate.values())):
+                        experimental = candidate
+                except ArithmeticError:
+                    pass  # Вне численного диапазона эмпирической формулы.
 
-    def _plot(self, results, param, selected):
+                # При φ = 0 или 180° не определена ширина среза, а при γ = ±90°
+                # не определена геометрия стружки. Эмпирическая сила от этого не зависит.
+                if (experimental and 0 < mode.phi_deg < 180 and -90 < mode.gamma_deg < 90
+                        and isfinite(mode.sigma) and mode.sigma > 0
+                        and isfinite(mode.h3_mm) and mode.h3_mm >= 0):
+                    try:
+                        if show_all:
+                            branches = solver.solve_branches(join_wear_limit=join_wear_limit)
+                        elif (result := solver.solve_from_zero_wear()) is not None:
+                            side = solver.branch_side(result.beta1_rad, join_wear_limit=join_wear_limit)
+                            branches = {(side, False, 1): result}
+                    except ArithmeticError:
+                        pass  # Оставляем разрыв при переполнении теоретической формулы.
+            points.append((experimental, {key: _theoretical_values(r) for key, r in branches.items()}))
+        return points
+
+    def _plot(self, param, values, points, selected, show_all):
         self._ax.clear()
-        x = [r[param] for r in results]
+        branches = sorted({key for _, available in points for key in available})
+        line_styles = ("-", "--", ":", "-.") if show_all else ("-",)
+        styles = dict(zip(branches, cycle(line_styles)))
+        empirical_fields = RESULT_FIELDS["Силы (эксп)"]
+        colors = cycle(matplotlib.rcParams["axes.prop_cycle"].by_key()["color"])
         for key in selected:
-            self._ax.plot(x, [r[key] for r in results], label=_FIELD_LABELS.get(key, key))
-        xlabel = SCALAR_PARAMS.get(param, param)
+            color = next(colors)
+            label = _FIELD_LABELS[key]
+            if key in empirical_fields:
+                self._ax.plot(values, [exp.get(key, nan) for exp, _ in points], color=color, label=label)
+                continue
+            for i, branch in enumerate(branches):
+                self._ax.plot(
+                    values,
+                    [available.get(branch, {}).get(key, nan) for _, available in points],
+                    color=color, linestyle=styles[branch], marker=".",
+                    label=label if i == 0 else "_nolegend_",
+                )
+
+        extra_legend = []
+        show_theory = any(key not in empirical_fields for key in selected)
+        if show_all and show_theory:
+            for branch, style in styles.items():
+                side, rising, index = branch
+                if side == -1:
+                    caption = "Без износа"
+                else:
+                    caption = "До полюса" if side == 0 else "После полюса"
+                    caption += " ↑" if rising else " ↓"
+                    if index > 1:
+                        caption += f" ({index})"
+                extra_legend.append(Line2D([], [], color="0.35", linestyle=style, label=caption))
+        note = ""
+        if show_theory and not branches:
+            note = "Нет решений на выбранных ветвях"
+        elif show_theory and any(not available for _, available in points):
+            note = "Пропуски: недопустимые параметры или нет решения на ветви"
+        elif any(key in empirical_fields for key in selected) and any(not exp for exp, _ in points):
+            note = "Пропуски: эмпирический расчёт не определён"
+        self._finish_plot(param, note, extra_legend)
+
+    def _finish_plot(self, param: str, note: str = "", extra_legend: Sequence[Line2D] = ()):
+        xlabel = SCALAR_PARAMS.get(param) or param
         self._ax.set_xlabel(xlabel)
-        self._ax.set_title(f"Зависимость от {xlabel}")
+        title = f"Зависимость от {xlabel}"
+        self._ax.set_title(f"{title}\n{note}" if note else title)
         self._ax.grid(True, alpha=0.3)
-        self._ax.legend(
-            loc="upper left", bbox_to_anchor=(1.01, 1), borderaxespad=0, fontsize=8
-        )
+        handles, labels = self._ax.get_legend_handles_labels()
+        if handles or extra_legend:
+            self._ax.legend(
+                [*handles, *extra_legend], [*labels, *(h.get_label() for h in extra_legend)],
+                loc="upper left", bbox_to_anchor=(1.01, 1), borderaxespad=0, fontsize=8,
+                ncols=2 if len(handles) + len(extra_legend) > 12 else 1,
+            )
         self._canvas.draw()

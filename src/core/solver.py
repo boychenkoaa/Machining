@@ -1,10 +1,15 @@
 """Расчётный слой: поиск β₁, силы резания, геометрия стружки."""
 
-from dataclasses import dataclass
-from math import cos, degrees, isclose, pi, sin, tan
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from math import asin, cos, degrees, isclose, pi, sin, sqrt, tan
 
 from core.base import FN, Segment, Vec3float, Xvalues, roots_fn, vec3len
 from core.models import MillingMode
+
+
+# Сторона полюса, направление пересечения, номер однотипного корня.
+BranchKey = tuple[int, bool, int]
 
 
 @dataclass
@@ -114,13 +119,25 @@ class Solver:
             for i in range(3)
         )
 
+    def _wear_pole(self) -> float:
+        return (pi / 4 + self._m.gamma_rad / 2) % (pi / 2)
+
     def _beta1_poles(self) -> Xvalues:
         if self._m.h3_mm == 0:
             return (0.0,)
         # Полюсы tan(2β₁ − γ) повторяются через π/2 по β₁.
-        # Учитываем в том числе случай, когда полюсы совпадают с обеими границами.
-        wear_pole = (pi / 4 + self._m.gamma_rad / 2) % (pi / 2)
-        return (0.0, wear_pole, wear_pole + pi / 2)
+        pole = self._wear_pole()
+        return (0.0, pole, pole + pi / 2)
+
+    def _force_slope_sign(self, beta1: float) -> float:
+        """Половина производной квадрата модуля силы по β₁."""
+        m = self._m
+        cot = cos(beta1) / sin(beta1)
+        dz = -2 * m.tau_p * m.T_mm * m.S_mm / sin(beta1) ** 2
+        wear_dx = 0.0
+        if m.h3_mm:
+            wear_dx = m.tau_p * m.b1 * m.h3_mm / cos(2 * beta1 - m.gamma_rad) ** 2
+        return self._Pxy(beta1) * (dz * cot + wear_dx) + self._Pz(beta1) * dz
 
     def _beta1_fn(self, pexp_len: float) -> FN:
         def f(beta1: float) -> float:
@@ -145,11 +162,9 @@ class Solver:
 
     # ── публичный API ──
 
-    def solve(self, segment: Segment = (0.0, pi / 2), dx: float = 0.05) -> CuttingResult:
+    def _matching_angles(self, pexp_len: float, segment: Segment, dx: float) -> Iterator[float]:
         if not 0 <= segment[0] <= segment[1] <= pi / 2:
             raise ValueError("Диапазон поиска β₁ должен лежать между 0 и 90°")
-        p_exp = self.P_exp()
-        pexp_len = vec3len(p_exp)
         poles = self._beta1_poles()
         roots = roots_fn(self._beta1_fn(pexp_len), segment, dx, poles=poles)
         # Корень на правой границе может не дать смены знака из-за округления.
@@ -157,21 +172,87 @@ class Solver:
         if right not in poles and right not in roots:
             roots += (right,)
         for beta1 in roots:
-            p_theor = self.P_theor(beta1)
-            if isclose(vec3len(p_theor), pexp_len, rel_tol=1e-8, abs_tol=1e-6):
-                break
-        else:
-            raise NoCuttingRootError("Не найден угол сдвига β₁, удовлетворяющий уравнению сил")
+            if isclose(vec3len(self.P_theor(beta1)), pexp_len, rel_tol=1e-8, abs_tol=1e-6):
+                yield beta1
 
+    def _result(self, beta1: float, p_exp: Vec3float) -> CuttingResult:
         return CuttingResult(
             mode=self._m,
             beta1_rad=beta1,
             p1=self._p1(beta1),
             p2=self._p2(beta1),
             Pxy=self._Pxy(beta1),
-            P_theor=p_theor,
+            P_theor=self.P_theor(beta1),
             P_exp=p_exp,
             K_l=self.K_l(beta1),
             a_2=self.a_2(beta1),
             l_pk=self.l_pk(beta1),
         )
+
+    def solve(self, segment: Segment = (0.0, pi / 2), dx: float = 0.05) -> CuttingResult:
+        p_exp = self.P_exp()
+        for beta1 in self._matching_angles(vec3len(p_exp), segment, dx):
+            return self._result(beta1, p_exp)
+        raise NoCuttingRootError("Не найден угол сдвига β₁, удовлетворяющий уравнению сил")
+
+    def branch_side(self, beta1: float, *, join_wear_limit: bool = False) -> int:
+        """0 до полюса, 1 после него, −1 для отдельного решения без износа."""
+        pole = self._wear_pole()
+        if not self._m.h3_mm and (
+            not join_wear_limit or isclose(beta1, pole, rel_tol=0.0, abs_tol=1e-12)
+        ):
+            return -1
+        return int(beta1 > pole)
+
+    def solve_branches(
+        self, dx: float = 0.005, *, join_wear_limit: bool = False
+    ) -> dict[BranchKey, CuttingResult]:
+        """Различить найденные корни по полюсу и знаку пересечения уровня силы."""
+        p_exp = self.P_exp()
+        counts = {}
+        results = {}
+        for beta1 in self._matching_angles(vec3len(p_exp), (0.0, pi / 2), dx):
+            side = self.branch_side(beta1, join_wear_limit=join_wear_limit)
+            rising = self._force_slope_sign(beta1) > 0
+            group = (side, rising)
+            index = counts.get(group, 0) + 1
+            counts[group] = index
+            results[side, rising, index] = self._result(beta1, p_exp)
+        return results
+
+    def solve_from_zero_wear(self) -> CuttingResult | None:
+        """Продолжить решение без износа по h₃, не перескакивая на другую ветвь."""
+        mode = self._m
+        p_exp = self.P_exp()
+        pexp_len = vec3len(p_exp)
+        c = mode.tau_p * mode.T_mm * mode.S_mm
+        if c <= 0 or pexp_len <= 0 or (c > pexp_len and not isclose(c, pexp_len)):
+            return None
+        beta1 = asin(sqrt(min(1.0, c / pexp_len)))
+        if not mode.h3_mm:
+            return self._result(beta1, p_exp)
+
+        pole = self._wear_pole()
+        if isclose(beta1, pole, abs_tol=1e-12):
+            return None  # При появлении износа аналитическое решение попадает в полюс.
+        left, right = (0.0, pole) if beta1 < pole else (pole, pi / 2)
+        fraction, step = 0.0, 0.125
+        while fraction < 1.0:
+            trial = min(1.0, fraction + step)
+            solver = self if trial == 1.0 else Solver(replace(mode, h3_mm=mode.h3_mm * trial))
+            segment = (max(left, beta1 - 0.05), min(right, beta1 + 0.05))
+            # У невырожденной ветви от h₃=0 наклон остаётся отрицательным.
+            # Если локально она не нашлась, пробуем меньший шаг по износу.
+            candidates = []
+            if solver._force_slope_sign(beta1) < 0:
+                for root in solver._matching_angles(pexp_len, segment, 0.005):
+                    if solver._force_slope_sign(root) < 0:
+                        candidates.append(root)
+            if len(candidates) == 1:
+                beta1, fraction = candidates[0], trial
+                step = min(0.125, step * 2)
+            else:
+                step *= 0.5
+                if step < 1 / 4096:
+                    return None
+        return self._result(beta1, p_exp)
